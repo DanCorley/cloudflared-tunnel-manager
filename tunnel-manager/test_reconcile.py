@@ -142,6 +142,23 @@ def test_update_preserves_origin_request():
     assert not m.cf.dns.records.edited
 
 
+def test_host_label_overrides_ingress_target():
+    m = build(ingress=[ConfigIngress(**CATCH_ALL)])
+    labels = {'enabled': True, 'subdomain': 'app', 'port': '7575', 'host': 'homarr'}
+    assert m.reconcile({'app': labels}) is True
+    rule = next(r for r in m.tunnel_config_cache.config.ingress
+                if r.hostname == 'app.example.com')
+    assert rule.service == 'http://homarr:7575', rule.service
+
+
+def test_without_host_label_targets_host_ip():
+    m = build(ingress=[ConfigIngress(**CATCH_ALL)])
+    assert m.reconcile({'app': enabled('app', '7575')}) is True
+    rule = next(r for r in m.tunnel_config_cache.config.ingress
+                if r.hostname == 'app.example.com')
+    assert rule.service == f'http://{HOST_IP}:7575', rule.service
+
+
 def test_unchanged_state_is_a_noop():
     m = build(
         ingress=[
@@ -170,6 +187,29 @@ def test_prunes_stale_managed_records_only():
     assert m.reconcile({}) is True
     assert [r.name for r in m.cf.dns.records.deleted] == ['old.example.com']
     assert hosts(m) == [''], hosts(m)
+
+
+def test_prunes_stale_container_target_rule_via_managed_dns():
+    m = build(
+        ingress=[
+            ConfigIngress(hostname='old.example.com', service='http://old:7575'),
+            ConfigIngress(**CATCH_ALL),
+        ],
+        records=[record('old.example.com')],
+    )
+    assert m.reconcile({}) is True
+    assert hosts(m) == [''], hosts(m)
+
+
+def test_keeps_container_target_rule_without_managed_dns():
+    m = build(
+        ingress=[
+            ConfigIngress(hostname='other.example.com', service='http://other:7575'),
+            ConfigIngress(**CATCH_ALL),
+        ]
+    )
+    assert m.reconcile({}) is False
+    assert hosts(m) == ['other.example.com', ''], hosts(m)
 
 
 def test_legacy_comment_is_pruned():
@@ -258,6 +298,18 @@ def test_labels_use_explicit_port():
         'cloudflare.port': '8080',
     }))
     assert labels == {'enabled': True, 'subdomain': 'app', 'port': '8080'}
+
+
+def test_labels_pass_through_host_override():
+    labels = labels_for(FakeContainer('web', {
+        'cloudflare.enabled': 'true',
+        'cloudflare.subdomain': 'app',
+        'cloudflare.host': 'homarr',
+        'cloudflare.port': '7575',
+    }))
+    assert labels == {
+        'enabled': True, 'subdomain': 'app', 'host': 'homarr', 'port': '7575'
+    }
 
 
 def test_labels_default_subdomain_and_single_port():

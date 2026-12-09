@@ -65,13 +65,13 @@ deleted.
 - **DNS:** a record is ours only when its `comment` is in `MANAGED_COMMENTS`.
   Anything else is left alone. Legacy records written by an earlier scratch
   script carry `updated via dns-manager` and are still prunable.
-- **Ingress:** `ConfigIngress` has no comment field, so ownership is inferred in
-  `_is_managed_rule`: hostname under `DOMAIN` and service starting with
-  `http://{HOST_IP}:`. This is marked as a `shortcut:` in the code.
+- **Ingress:** `ConfigIngress` has no comment field, so ownership follows the
+  DNS record: a rule is managed only when its hostname has a CNAME carrying a
+  managed comment. `reconcile` snapshots those hostnames before DNS pruning
+  removes the records.
 
-Consequence worth remembering: changing `HOST_IP` orphans every existing
-ingress rule, because they stop matching the service prefix and will never be
-pruned.
+Consequence worth remembering: a stale ingress rule whose DNS record was
+deleted out of band is no longer recognized and will never be pruned.
 
 Pruning is skipped on the first reconcile of a process (`_has_reconciled`).
 On a host reboot the sibling containers may not have started yet, and pruning

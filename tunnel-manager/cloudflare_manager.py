@@ -132,7 +132,7 @@ class CloudflareManager:
             logger.info(f"Removed ingress rule for {hostname}")
             return True
 
-        service = f"http://{self.host_ip}:{labels.get('port', '80')}"
+        service = f"http://{labels.get('host') or self.host_ip}:{labels.get('port', '80')}"
 
         if existing_rule:
             # Mutate in place so hand-configured originRequest/path survive.
@@ -247,14 +247,10 @@ class CloudflareManager:
             logger.error(f"Error handling container update for container '{labels.get('subdomain')}': {str(e)}")
             raise
 
-    def _is_managed_rule(self, rule: ConfigIngress) -> bool:
-        # shortcut: ingress rules carry no owner marker, so ownership is inferred
-        # from hostname and service shape. Upgrade if Cloudflare adds a marker.
-        return (
-            bool(rule.hostname)
-            and rule.hostname.endswith(f'.{self.domain}')
-            and rule.service.startswith(f'http://{self.host_ip}:')
-        )
+    def _is_managed_rule(self, rule: ConfigIngress, managed_hostnames: set) -> bool:
+        # Ingress rules carry no owner marker, so a hostname is ours only while
+        # its DNS record carries a managed comment.
+        return rule.hostname in managed_hostnames
 
     def _reconcile_dns(self, desired: dict, allow_prune: bool) -> bool:
         changed = False
@@ -280,7 +276,8 @@ class CloudflareManager:
 
         return changed
 
-    def _reconcile_tunnel(self, desired: dict, allow_prune: bool) -> bool:
+    def _reconcile_tunnel(self, desired: dict, allow_prune: bool,
+                          managed_hostnames: set) -> bool:
         changed = False
         for labels in desired.values():
             if self.update_tunnel_config(labels):
@@ -293,7 +290,7 @@ class CloudflareManager:
         for rule in list(self.tunnel_config_cache.config.ingress):
             if rule.hostname in desired_hostnames:
                 continue
-            if not self._is_managed_rule(rule):
+            if not self._is_managed_rule(rule, managed_hostnames):
                 continue
             logger.info(f"Removing stale ingress rule for {rule.hostname}")
             self.tunnel_config_cache.config.ingress.remove(rule)
@@ -316,9 +313,16 @@ class CloudflareManager:
         allow_prune = self._has_reconciled
         self._has_reconciled = True
 
+        # Snapshot before DNS pruning deletes the records that prove ownership.
+        managed_hostnames = {
+            record.name
+            for record in self.dns_record_cache.values()
+            if record.comment in MANAGED_COMMENTS
+        }
+
         logger.debug(f"Reconciling {len(desired)} desired hostnames")
         dns_changed = self._reconcile_dns(desired, allow_prune)
-        tunnel_changed = self._reconcile_tunnel(desired, allow_prune)
+        tunnel_changed = self._reconcile_tunnel(desired, allow_prune, managed_hostnames)
 
         if tunnel_changed:
             self.push_tunnel_config()
