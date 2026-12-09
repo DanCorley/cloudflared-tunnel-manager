@@ -57,7 +57,12 @@ services:
       - "cloudflare.enabled=true"         # Required: Enable Cloudflare integration
       - "cloudflare.subdomain=hello"      # Creates hello.yourdomain.com
       - "cloudflare.port=80"              # Optional: Enables a specific port
+      - "cloudflare.host=homarr"          # Optional: Target a host on the shared Docker network
 ```
+
+`cloudflare.host` replaces the global `HOST_IP` as the ingress target, so
+`cloudflare.host=homarr` with `cloudflare.port=7575` sends traffic to
+`http://homarr:7575`. Omit it and the target stays `http://${HOST_IP}:<port>`.
 
 The DNS manager will automatically:
 - Create `hello.**yourdomain**.com` hostname on your Cloudflare tunnel
@@ -68,10 +73,10 @@ The DNS manager will automatically:
   anything left behind while the manager was down
 
 > **Upgrading:** DNS records carry an ownership comment, but tunnel ingress
-> rules do not. Any rule whose hostname is under `DOMAIN` and whose service is
-> `http://${HOST_IP}:<port>` is treated as managed and will be pruned when no
-> running container claims it. Back up your tunnel configuration first if you
-> hand-manage rules that match that pattern.
+> rules do not. A rule is treated as managed only when its hostname has a DNS
+> record carrying one of those comments, and is pruned when no running
+> container claims it. Back up your tunnel configuration first if you
+> hand-manage such records.
 
 
 ## Installation
